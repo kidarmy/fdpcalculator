@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FDP Calculator (Excel → Web)</title>
+<style>
+  :root { --yellow:#fff7ae; --blue:#cfe8ff; --gray:#f6f6f6; }
+  body { font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, 'TH Sarabun New', Arial, sans-serif; margin: 20px; }
+  h1 { margin: 0 0 12px; }
+  .grid { display: grid; grid-template-columns: 240px 200px 240px 200px; gap: 10px 14px; align-items:center; }
+  label { font-weight: 600; }
+  input[type="time"], input[type="number"], select { padding: 8px; border: 1px solid #ddd; border-radius: 8px; background: var(--yellow); }
+  .out { background: var(--blue); padding: 8px 10px; border-radius: 8px; min-height: 20px; border: 1px solid #c7dfff; }
+  .muted { color:#666; font-size: 12px; }
+  .section { background: var(--gray); padding: 12px; border-radius: 12px; margin: 16px 0; }
+  .full { grid-column: 1/-1; }
+  .note { font-size: 12px; color: #444; }
+  footer { margin-top: 18px; font-size: 12px; color:#666; }
+</style>
+</head>
+<body>
+  <h1>คำนวณ Flight Duty Period (FDP)</h1>
+  <p class="muted">ป้อนข้อมูลในช่องสีเหลือง – ผลลัพธ์จะแสดงในช่องสีฟ้า</p>
+
+  <div class="section">
+    <div class="grid">
+      <label>Number of Pilots</label>
+      <input id="C2" type="number" min="2" max="4" step="1" value="3" />
+
+      <label>STD Local</label>
+      <input id="C3" type="time" step="60" value="00:40" />
+
+      <label>UTC +/-</label>
+      <input id="C4" type="number" min="-12" max="14" step="1" value="7" />
+
+      <label>Sectors</label>
+      <input id="C5" type="number" min="1" max="8" step="1" value="1" />
+
+      <label>Flight Crew Rest</label>
+      <select id="C6">
+        <option value="Adequate">Adequate</option>
+        <option value="Suitable" selected>Suitable</option>
+      </select>
+
+      <label>Cabin Crew Rest Time</label>
+      <input id="C10" type="time" step="60" value="03:00" />
+
+      <label>Cabin Crew Rest</label>
+      <select id="C11">
+        <option value="Adequate">Adequate</option>
+        <option value="Suitable" selected>Suitable</option>
+      </select>
+
+      <label>Home Base</label>
+      <select id="C14">
+        <option>Yes</option>
+        <option selected>No</option>
+      </select>
+
+      <label>Flight TG481</label>
+      <select id="C15">
+        <option>Yes</option>
+        <option selected>No</option>
+      </select>
+
+      <label>TG337/329</label>
+      <select id="C16">
+        <option>Yes</option>
+        <option selected>No</option>
+      </select>
+
+      <label>Latest Sector Flight Time</label>
+      <input id="C25" type="time" step="60" value="10:50" />
+
+      <label>Actual On-Block</label>
+      <input id="C28" type="time" step="60" value="05:35" />
+
+      <label>Note 1.</label>
+      <select id="C31">
+        <option>Yes</option>
+        <option>No</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="grid">
+      <label>Max FDP (Pilot)</label><div class="out" id="C7"></div>
+      <label>Max FDP (Crew)</label><div class="out" id="C12"></div>
+
+      <label>Pilot Report Time</label><div class="out" id="C18"></div>
+      <label>Crew Report Time</label><div class="out" id="C19"></div>
+
+      <label>Max Pilot Actual Block</label><div class="out" id="C21"></div>
+      <label>Max Crew Actual Block</label><div class="out" id="C22"></div>
+
+      <label>STD (UTC)</label><div class="out" id="C23"></div>
+      <label>Lastest ETA</label><div class="out" id="C24"></div>
+
+      <label>Latest Take Off</label><div class="out" id="C26"></div>
+      <label>Real FDP</label><div class="out" id="C29"></div>
+
+      <label>Rest Required</label><div class="out" id="C30"></div>
+      <label>Rest Required (Note 1.)</label><div class="out" id="C32"></div>
+
+      <label>Allowable Next STD</label><div class="out" id="C33"></div>
+    </div>
+  </div>
+
+  <footer>ตรรกะคำนวณอ้างอิงจากไฟล์ Excel ต้นฉบับของคุณ (ปรับเทียบตามสูตร/ตารางที่ระบุ)</footer>
+
+<script>
+// ===== Helpers: time/duration =====
+function parseHHMM(str) {
+  if (typeof str !== 'string') return null;
+  const m = str.match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  let h = parseInt(m[1],10), min = parseInt(m[2],10);
+  return h*60 + min; // minutes since 00:00
+}
+function fmtHHMM(totalMinutes, wrap24=false) {
+  if (totalMinutes == null) return '';
+  let mins = Math.round(totalMinutes);
+  if (wrap24) {
+    mins = ((mins % (24*60)) + (24*60)) % (24*60);
+  }
+  const h = Math.floor(mins/60), m = mins%60;
+  const hh = (h<10?'0':'')+h;
+  const mm = (m<10?'0':'')+m;
+  return `${hh}:${mm}`;
+}
+function addMinutes(a,b){ return a+b; }
+function subMinutes(a,b){ return a-b; }
+function max(a,b){ return a>b?a:b; }
+function min(a,b){ return a<b?a:b; }
+
+// convert "HH:MM" to minutes; accept null
+function getTimeValue(id){
+  const el = document.getElementById(id);
+  if (!el) return null;
+  const v = el.value;
+  return parseHHMM(v);
+}
+
+function getYesNo(id){ return (document.getElementById(id).value === 'Yes') ? 1 : 2; }
+function getAdeqSuit(id){ return (document.getElementById(id).value === 'Adequate') ? 1 : 2; }
+
+// Lookup tables from Excel
+const table_I3P6 = [
+  // 4 rows (D3 1..4), 8 cols (sectors 1..8)
+  ["13:00","12:15","11:45","11:15","10:45","09:45","09:00","09:00"],
+  ["13:30","13:15","12:30","11:45","11:15","10:45","09:30","09:00"],
+  ["14:00","13:30","12:45","12:00","11:15","10:15","09:30","09:00"],
+  ["14:30","14:15","13:00","12:15","11:30","10:15","09:00","09:00"],
+].map(row=>row.map(parseHHMM));
+
+const table_I10J12_AdeqSuit = [
+  // rows for D10-1 = 1..3 (2..4), cols: Adequate(1), Suitable(2)
+  ["14:00","16:00"],
+  ["16:00","18:00"],
+  ["18:00","20:00"],
+].map(row=>row.map(parseHHMM));
+
+const lookup_H15I20_keys = ["00:00","08:01","10:01","12:01","14:01","16:01"].map(parseHHMM);
+const lookup_H15I20_vals = ["08:00","10:00","12:00","14:00","16:00","24:00"].map(parseHHMM); // last row was 1 day
+
+function lookupFloor(x, keys, vals){
+  // Excel LOOKUP: last value <= x
+  let idx = -1;
+  for (let i=0;i<keys.length;i++){
+    if (x >= keys[i]) idx = i;
+  }
+  if (idx < 0) idx = 0;
+  return vals[idx];
+}
+
+// ===== Core calculation =====
+function recalc(){
+  const C2 = parseInt(document.getElementById('C2').value,10); // pilots
+  const C3 = getTimeValue('C3'); // STD Local
+  const C4 = parseInt(document.getElementById('C4').value,10); // UTC hours
+  const C5 = Math.max(1, Math.min(8, parseInt(document.getElementById('C5').value,10) || 1)); // sectors clamped 1..8
+  const D6 = getAdeqSuit('C6'); // 1 adequate, 2 suitable
+
+  // D3: time band from STD Local
+  // 06:00-07:59 =>1 ; 08:00-14:59 =>2 ; 15:00-21:59 =>3 ; else 4
+  let D3;
+  if (C3 >= parseHHMM("06:00") && C3 <= parseHHMM("07:59")) D3=1;
+  else if (C3 >= parseHHMM("08:00") && C3 <= parseHHMM("14:59")) D3=2;
+  else if (C3 >= parseHHMM("15:00") && C3 <= parseHHMM("21:59")) D3=3;
+  else D3=4;
+
+  // D4: UTC offset as time
+  const D4 = C4*60;
+
+  // C7: Max FDP (pilot)
+  let C7;
+  if (C2===3 && D6===1) C7 = parseHHMM("14:00");
+  else if (C2===4 && D6===1) C7 = parseHHMM("16:00");
+  else if (C2===3 && D6===2) C7 = parseHHMM("18:00");
+  else if (C2===4 && D6===2) C7 = parseHHMM("20:00");
+  else {
+    C7 = table_I3P6[D3-1][Math.min(C5,8)-1];
+  }
+
+  // D10: rest-hour band
+  const C10 = getTimeValue('C10');
+  let D10;
+  if (C10 >= parseHHMM("00:00") && C10 <= parseHHMM("01:59")) D10 = 1;
+  else if (C10 >= parseHHMM("02:00") && C10 <= parseHHMM("02:59")) D10 = 2;
+  else if (C10 >= parseHHMM("03:00") && C10 <= parseHHMM("03:59")) D10 = 3;
+  else D10 = 4;
+
+  const D11 = getAdeqSuit('C11'); // 1 adequate, 2 suitable
+
+  // C12: Max FDP (crew)
+  let C12;
+  if (D10===1){
+    C12 = table_I3P6[D3-1][Math.min(C5,8)-1];
+  } else {
+    C12 = table_I10J12_AdeqSuit[D10-2][D11-1];
+  }
+
+  const D14 = getYesNo('C14');
+  const D15 = getYesNo('C15');
+  const D16 = getYesNo('C16');
+
+  // C18, C19
+  const C18 = (D15===1) ? parseHHMM("01:30") : (D14===1 ? parseHHMM("01:45") : parseHHMM("01:00"));
+  const C19 = ((D15===1)||(D16===1)) ? parseHHMM("01:30") : (D14===1 ? parseHHMM("02:00") : parseHHMM("01:00"));
+
+  // C21 = C7 - C18 - 00:30 ; C22 analogous
+  const C21 = C7 - C18 - parseHHMM("00:30");
+  const C22 = C12 - C19 - parseHHMM("00:30");
+
+  // C23 = if (C3 - D4) < 0 then +24h
+  let C23 = C3 - D4;
+  if (C23 < 0) C23 += 24*60;
+
+  // C24 = C23 + min(C21, C22)
+  const C24 = C23 + Math.min(C21, C22);
+
+  // C26 = C24 - C25
+  const C25 = getTimeValue('C25');
+  let C26 = C24 - C25;
+  // normalize to 0..24
+  if (C26 < 0) C26 += 24*60;
+
+  // C29 = (if C28-C23 < 0 add 24h) + max(C18, C19)
+  const C28 = getTimeValue('C28');
+  let delta_28_23 = C28 - C23;
+  if (delta_28_23 < 0) delta_28_23 += 24*60;
+  const C29 = delta_28_23 + Math.max(C18, C19);
+
+  // C30 = LOOKUP(C29, H15:H20 -> I15:I20)
+  const C30 = lookupFloor(C29, lookup_H15I20_keys, lookup_H15I20_vals);
+
+  // D31
+  const D31 = getYesNo('C31'); // 1 if Yes
+  // C32 = if D31=1 then max(C30, 18:00) else C30
+  const C32 = (D31===1) ? max(C30, parseHHMM("18:00")) : C30;
+
+  // C33 = C28 + (C32 + 01:30)
+  const C33 = C28 + (C32 + parseHHMM("01:30"));
+
+  // ===== Write outputs =====
+  const out = (id, v, wrap=false) => document.getElementById(id).textContent = (v==null? '' : fmtHHMM(v, wrap));
+  out('C7', C7, false);
+  out('C12', C12, false);
+  out('C18', C18, false);
+  out('C19', C19, false);
+  out('C21', C21, false);
+  out('C22', C22, false);
+  out('C23', C23, true);
+  out('C24', C24, true);
+  out('C26', C26, true);
+  out('C29', C29, false);
+  out('C30', C30, false);
+  out('C32', C32, false);
+  out('C33', C33, true);
+}
+
+for (const id of ['C2','C3','C4','C5','C6','C10','C11','C14','C15','C16','C25','C28','C31']){
+  document.getElementById(id).addEventListener('input', recalc);
+  document.getElementById(id).addEventListener('change', recalc);
+}
+recalc();
+</script>
+</body>
+</html>
